@@ -9,7 +9,14 @@
 	"compatibility_date": "2025-10-14",
 	"observability": {
 		"enabled": true
-	}
+	},
+	"kv_namespaces": [
+		{
+			"binding": "GRUPO",
+			"id": "<kv-prod-id>",
+			"preview_id": "<kv-preview-id>"
+		}
+	]
 	/**
 	 * Smart Placement
 	 * Docs: https://developers.cloudflare.com/workers/configuration/smart-placement/#smart-placement
