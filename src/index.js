@@ -1,7 +1,3 @@
-var __defProp = Object.defineProperty;
-var __name = (target, value) => __defProp(target, "name", { value, configurable: true });
-
-// src/index.js
 var index_default = {
   async fetch(request, env) {
     try {
@@ -19,15 +15,13 @@ var index_default = {
 
       async function guardarGrupo(keyChatId, realChatId, title) {
         const existente = await getGrupoByKey(keyChatId);
-
-        // 🔁 No sobrescribir si ya existe
         if (existente) return existente;
 
         const grupo = {
           chatId: realChatId,
           title,
           fechaAgregado: new Date().toISOString(),
-          temas: {} // 👈 NUEVO
+          temas: {}
         };
 
         await env.GRUPO.put(keyChatId.toString(), JSON.stringify(grupo));
@@ -48,7 +42,7 @@ var index_default = {
             grupos.push({
               key: key.name,
               ...val,
-              temas: val.temas || {} // 👈 BACKWARD SAFE
+              temas: val.temas || {}
             });
           }
         }
@@ -59,7 +53,7 @@ var index_default = {
          REGISTRO DE TEMAS
       ==========================*/
 
-      async function registrarTema(keyChatId, temaId) {
+      async function registrarTema(keyChatId, temaId, nombreTema = null) {
         const grupo = await getGrupoByKey(keyChatId);
         if (!grupo) return;
 
@@ -68,22 +62,23 @@ var index_default = {
         if (!grupo.temas[temaId]) {
           grupo.temas[temaId] = {
             temaId,
+            nombre: nombreTema,
             ultimoMensaje: new Date().toISOString()
           };
         } else {
           grupo.temas[temaId].ultimoMensaje = new Date().toISOString();
+          if (nombreTema) grupo.temas[temaId].nombre = nombreTema;
         }
 
         await guardarGrupoActualizado(keyChatId, grupo);
       }
 
       /* =========================
-         MIGRACIÓN DE CHAT ID
+         MIGRACIÓN CHAT ID
       ==========================*/
 
       async function handleMigration(keyChatId, newRealChatId) {
         const grupo = await getGrupoByKey(keyChatId);
-
         if (grupo) {
           grupo.chatId = newRealChatId;
           await guardarGrupoActualizado(keyChatId, grupo);
@@ -91,10 +86,6 @@ var index_default = {
           await guardarGrupo(keyChatId, newRealChatId, "Grupo migrado");
         }
       }
-
-      /* =========================
-         RESOLVER CHAT ID REAL
-      ==========================*/
 
       async function resolveRealChatId(keyChatId) {
         const grupo = await getGrupoByKey(keyChatId);
@@ -105,15 +96,22 @@ var index_default = {
          TELEGRAM API
       ==========================*/
 
-      async function sendMessage({ keyChatId, mensaje, env }) {
+      async function sendMessage({ keyChatId, mensaje, threadId }) {
         const realChatId = await resolveRealChatId(keyChatId);
+
+        const payload = {
+          chat_id: realChatId,
+          text: mensaje
+        };
+
+        if (threadId !== undefined && threadId !== null) payload.message_thread_id = threadId;
 
         const res = await fetch(
           `https://api.telegram.org/bot${env.BOT_TOKEN}/sendMessage`,
           {
             method: "POST",
             headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ chat_id: realChatId, text: mensaje })
+            body: JSON.stringify(payload)
           }
         );
 
@@ -121,25 +119,29 @@ var index_default = {
 
         if (!json.ok && json.parameters?.migrate_to_chat_id) {
           await handleMigration(keyChatId, json.parameters.migrate_to_chat_id);
-          return await sendMessage({ keyChatId, mensaje, env });
+          return await sendMessage({ keyChatId, mensaje, threadId });
         }
 
         return json;
       }
 
-      async function sendImage({ keyChatId, url, caption, env }) {
+      async function sendImage({ keyChatId, url, caption, threadId }) {
         const realChatId = await resolveRealChatId(keyChatId);
+
+        const payload = {
+          chat_id: realChatId,
+          photo: url
+        };
+
+        if (caption) payload.caption = caption;
+        if (threadId !== undefined && threadId !== null) payload.message_thread_id = threadId;
 
         const res = await fetch(
           `https://api.telegram.org/bot${env.BOT_TOKEN}/sendPhoto`,
           {
             method: "POST",
             headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({
-              chat_id: realChatId,
-              photo: url,
-              caption: caption || ""
-            })
+            body: JSON.stringify(payload)
           }
         );
 
@@ -147,7 +149,7 @@ var index_default = {
 
         if (!json.ok && json.parameters?.migrate_to_chat_id) {
           await handleMigration(keyChatId, json.parameters.migrate_to_chat_id);
-          return await sendImage({ keyChatId, url, caption, env });
+          return await sendImage({ keyChatId, url, caption, threadId });
         }
 
         return json;
@@ -157,52 +159,102 @@ var index_default = {
          ENDPOINTS
       ==========================*/
 
+      // 🔹 LISTAR GRUPOS
       if (path === "/grupos" && method === "GET") {
         const grupos = await getGrupos();
-        return new Response(JSON.stringify({ status: "ok", grupos }), {
+        return new Response(JSON.stringify({ status: "ok", grupos }, null, 2), {
           headers: { "Content-Type": "application/json" }
         });
       }
 
+      // 🔹 ENVIAR TEXTO (GENERAL / TEMA)
       if (path === "/enviar_txt_notifi" && method === "POST") {
-        const { chatId, mensaje } = await request.json();
+        const { chatId, mensaje, temaId } = await request.json();
+
         if (!chatId || !mensaje) {
-          return new Response(JSON.stringify({ error: "Datos inválidos" }), { status: 400 });
-        }
-
-        const result = await sendMessage({ keyChatId: chatId, mensaje, env });
-        return new Response(JSON.stringify({ status: "ok", result }), {
-          headers: { "Content-Type": "application/json" }
-        });
-      }
-
-      if (path === "/enviar_img_notifi" && method === "POST") {
-        const { chatId, imageUrls } = await request.json();
-        if (!chatId || !Array.isArray(imageUrls)) {
-          return new Response(JSON.stringify({ error: "Datos inválidos" }), { status: 400 });
-        }
-
-        const results = [];
-        for (const { imagen, message } of imageUrls) {
-          if (!imagen) continue;
-          results.push(
-            await sendImage({
-              keyChatId: chatId,
-              url: imagen,
-              caption: message,
-              env
-            })
+          return new Response(
+            JSON.stringify({ error: "chatId y mensaje son obligatorios" }),
+            { status: 400 }
           );
         }
 
-        return new Response(JSON.stringify({ status: "ok", results }), {
-          headers: { "Content-Type": "application/json" }
+        const result = await sendMessage({
+          keyChatId: chatId,
+          mensaje,
+          threadId: temaId || undefined
         });
+
+        return new Response(
+          JSON.stringify({
+            status: "ok",
+            enviadoA: temaId ? "tema" : "general",
+            temaId: temaId || null,
+            result
+          }, null, 2),
+          { headers: { "Content-Type": "application/json" } }
+        );
       }
 
+      // 🔹 ENVIAR IMÁGENES (GENERAL / TEMA)
+      if (path === "/enviar_img_notifi" && method === "POST") {
+        const { chatId, imageUrls, temaId } = await request.json();
+
+        if (!chatId || !Array.isArray(imageUrls)) {
+          return new Response(
+            JSON.stringify({ error: "chatId e imageUrls son obligatorios" }),
+            { status: 400 }
+          );
+        }
+
+        const results = [];
+
+        for (const item of imageUrls) {
+          if (!item.imagen) continue;
+
+          // Usar temaId del item individual, o el temaId global si existe
+          const threadId = item.temaId !== undefined ? item.temaId : temaId;
+
+          const json = await sendImage({
+            keyChatId: chatId,
+            url: item.imagen,
+            caption: item.message || null,
+            threadId: threadId !== undefined ? threadId : undefined
+          });
+
+          results.push(json);
+        }
+
+        return new Response(
+          JSON.stringify({
+            status: "ok",
+            results
+          }, null, 2),
+          { headers: { "Content-Type": "application/json" } }
+        );
+      }
+
+      // 🔹 WEBHOOK TELEGRAM
       if (path === "/webhook" && method === "POST") {
         const update = await request.json();
         console.log("UPDATE:", JSON.stringify(update));
+
+        const msg = update.message;
+        if (!msg) return new Response("ok");
+
+        const chatId = msg.chat.id;
+        const title = msg.chat.title || "Grupo sin nombre";
+
+        await guardarGrupo(chatId, chatId, title);
+
+        if (msg.is_topic_message && msg.message_thread_id) {
+          let nombreTema = null;
+
+          if (msg.reply_to_message?.forum_topic_created?.name) {
+            nombreTema = msg.reply_to_message.forum_topic_created.name;
+          }
+
+          await registrarTema(chatId, msg.message_thread_id, nombreTema);
+        }
 
         return new Response("ok");
       }
@@ -210,10 +262,10 @@ var index_default = {
       return new Response("Not Found", { status: 404 });
 
     } catch (err) {
-      console.error("Error interno del Worker:", err);
+      console.error("Error interno:", err);
       return new Response(JSON.stringify({ error: "Error interno" }), { status: 500 });
     }
   }
 };
 
-export { index_default as default };
+export default index_default;
