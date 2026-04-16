@@ -101,7 +101,7 @@ var index_default = {
 
         const payload = {
           chat_id: realChatId,
-          text: mensaje
+          text: mensaje, parse_mode: "HTML"
         };
 
         if (threadId !== undefined && threadId !== null) payload.message_thread_id = threadId;
@@ -130,7 +130,7 @@ var index_default = {
 
         const payload = {
           chat_id: realChatId,
-          photo: url
+          photo: url , parse_mode: "HTML"
         };
 
         if (caption) payload.caption = caption;
